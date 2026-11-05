@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer';
 import { google } from 'googleapis';
 import { config } from '../config/config.js';
 
@@ -11,43 +12,38 @@ oauth2Client.setCredentials({
   refresh_token: config.REFRESH_TOKEN,
 });
 
-// Verify the connection on startup
+// Create Nodemailer transporter using Google OAuth2
+const transporter = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    type: 'OAuth2',
+    user: config.EMAIL_USER,
+    clientId: config.GOOGLE_CLIENT_ID,
+    clientSecret: config.GOOGLE_CLIENT_SECRET,
+    refreshToken: config.REFRESH_TOKEN,
+  },
+});
+
+// Verify email connection on startup
 try {
-  const { token } = await oauth2Client.getAccessToken();
-  if (token) {
-    console.log('Email server is ready to send messages');
-  }
+  await transporter.verify();
+  console.log('Email server is ready to send messages');
 } catch (error) {
   console.error('Error connecting to email server:', error.message);
 }
 
 export const sendMail = async (email, subject, html) => {
   try {
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
-
-    const message = [
-      `To: ${email}`,
-      `From: ${config.EMAIL_USER}`,
-      `Subject: ${subject}`,
-      'MIME-Version: 1.0',
-      'Content-Type: text/html; charset=utf-8',
-      '',
+    const info = await transporter.sendMail({
+      from: config.EMAIL_USER,
+      to: email,
+      subject,
       html,
-    ].join('\n');
-
-    const encodedMessage = Buffer.from(message)
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-
-    const res = await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: { raw: encodedMessage },
     });
 
-    console.log('Email sent successfully:', res.data.id);
-    return res.data;
+    console.log('Email sent successfully:', info.messageId);
+
+    return info;
   } catch (error) {
     console.error('Error sending email:', error.message);
     throw error;
