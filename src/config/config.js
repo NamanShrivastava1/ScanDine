@@ -14,11 +14,13 @@ export const config = {
   PORT: process.env.PORT || 4000,
   MONGO_URI: process.env.MONGO_URI,
   JWT_SECRET: process.env.JWT_SECRET,
-  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
-  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
-  REFRESH_TOKEN: process.env.REFRESH_TOKEN,
+  // GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  // GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  // REFRESH_TOKEN: process.env.REFRESH_TOKEN,
   EMAIL_USER: process.env.EMAIL_USER,
+  EMAIL_PASSWORD: process.env.EMAIL_PASSWORD,
   IMAGE_KIT_PRIVATE_KEY: process.env.IMAGEKIT_PRIVATE_KEY,
+  REDIS_URL: process.env.REDIS_URL,
 };
 
 // called after logger is ready in index.js
@@ -26,7 +28,7 @@ export const warnOptionalVars = (logger) => {
   if (config.NODE_ENV === 'production') {
     if (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET)
       logger.warn('Google OAuth not configured');
-    if (!config.EMAIL_USER || !config.REFRESH_TOKEN) logger.warn('Email service not configured');
+    if (!config.EMAIL_USER || !config.EMAIL_PASSWORD) logger.warn('Email service not configured');
     if (!config.IMAGE_KIT_PRIVATE_KEY)
       logger.warn('ImageKit not configured — image uploads will fail');
   }

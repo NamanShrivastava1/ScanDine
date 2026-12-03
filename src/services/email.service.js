@@ -4,12 +4,12 @@ import { config } from '../config/config.js';
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
+  pool: true,
+  maxConnections: 1,
+  maxMessages: 20,
   auth: {
-    type: 'OAuth2',
     user: config.EMAIL_USER,
-    clientId: config.GOOGLE_CLIENT_ID,
-    clientSecret: config.GOOGLE_CLIENT_SECRET,
-    refreshToken: config.REFRESH_TOKEN,
+    pass: config.EMAIL_PASSWORD,
   },
 });
 
