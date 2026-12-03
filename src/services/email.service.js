@@ -12,12 +12,20 @@ const transporter = nodemailer.createTransport({
     pass: config.EMAIL_PASSWORD,
   },
 });
+console.log('Email configuration:', {
+  userConfigured: Boolean(config.EMAIL_USER),
+  passwordConfigured: Boolean(config.EMAIL_PASSWORD),
+});
 
 transporter.verify((error, success) => {
   if (error) {
-    console.error('Error connecting to email server:', error);
-  } else if (success) {
-    console.log('Email server is ready to send messages');
+    console.error('SMTP verification failed:', {
+      message: error.message,
+      code: error.code,
+      command: error.command,
+    });
+  } else {
+    console.log('SMTP verification successful:', success);
   }
 });
 

@@ -70,7 +70,7 @@ export const registerUser = async (req, res, next) => {
       success: true,
       message: 'User registered successfully. Please verify your email using the OTP sent.',
       safeUser,
-      userId: user._id, // send userId for OTP verification
+      userId: user._id,
     });
   } catch (error) {
     next(error);
