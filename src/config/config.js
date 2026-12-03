@@ -28,8 +28,9 @@ export const warnOptionalVars = (logger) => {
   if (config.NODE_ENV === 'production') {
     // if (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET)
     //   logger.warn('Google OAuth not configured');
-    if (!config.EMAIL_USER || !config.EMAIL_PASSWORD) logger.warn('Email service not configured');
+    if (!config.REDIS_URL) console.warn('Redis not configured');
+    if (!config.EMAIL_USER || !config.EMAIL_PASSWORD) console.warn('Email service not configured');
     if (!config.IMAGE_KIT_PRIVATE_KEY)
-      logger.warn('ImageKit not configured — image uploads will fail');
+      console.warn('ImageKit not configured — image uploads will fail');
   }
 };

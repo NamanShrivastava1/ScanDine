@@ -38,6 +38,7 @@
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "qrcode": "^1.5.4",
+    "redis": "^6.4.0",
     "winston": "^3.19.0"
   },
   "devDependencies": {

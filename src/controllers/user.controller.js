@@ -4,6 +4,7 @@ import { validationResult } from 'express-validator';
 
 import blackListTokenModel from '../models/blacklistToken.model.js';
 import userModel from '../models/user.model.js';
+import cacheClient from '../services/cache.service.js';
 import { sendMail } from '../services/email.service.js';
 import AppError from '../utils/appError.js';
 import {
@@ -11,6 +12,8 @@ import {
   resendOtpTemplate,
   resetPasswordTemplate,
 } from '../utils/emailTemplates.js';
+
+const OTP_TTL_SECONDS = 5 * 60;
 
 export const sanitizeUser = (user) => {
   return {
@@ -53,8 +56,10 @@ export const registerUser = async (req, res, next) => {
       email,
       mobile,
       password: hashedPassword,
-      otp: hashedOtp,
-      otpExpiry: Date.now() + 5 * 60 * 1000, // 5 mins
+    });
+
+    await cacheClient.set(`otp:verification:${user._id}`, hashedOtp, {
+      EX: OTP_TTL_SECONDS,
     });
 
     await sendMail(email, 'Verify your ScanDine Account', otpVerificationTemplate(fullname, otp));
@@ -212,23 +217,15 @@ export const verifyOtp = async (req, res, next) => {
       throw new AppError('User already verified', 400);
     }
 
-    if (!user.otp || !user.otpExpiry) {
-      throw new AppError('OTP not generated', 400);
-    }
-
-    if (user.otpExpiry < Date.now()) {
-      user.otp = undefined;
-      user.otpExpiry = undefined;
-
-      await user.save();
-
+    const otpKey = `otp:verification:${user._id}`;
+    const storedOtp = await cacheClient.get(otpKey);
+    if (!storedOtp) {
       throw new AppError('OTP has expired. Please request a new one', 400);
     }
 
-    // Hash entered OTP to compare with DB
     const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
 
-    const isOtpValid = crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(user.otp));
+    const isOtpValid = crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(storedOtp));
 
     if (!isOtpValid) {
       throw new AppError('Invalid OTP', 400);
@@ -236,9 +233,8 @@ export const verifyOtp = async (req, res, next) => {
 
     // Mark user as verified
     user.isVerified = true;
-    user.otp = undefined;
-    user.otpExpiry = undefined;
     await user.save();
+    await cacheClient.del(otpKey);
 
     res.status(200).json({ message: 'Email verified successfully' });
   } catch (error) {
@@ -266,9 +262,9 @@ export const resendOtp = async (req, res, next) => {
     const otp = Math.floor(100000 + crypto.randomInt(900000)).toString();
     const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
 
-    user.otp = hashedOtp;
-    user.otpExpiry = Date.now() + 5 * 60 * 1000; // 5 mins
-    await user.save();
+    await cacheClient.set(`otp:verification:${user._id}`, hashedOtp, {
+      EX: OTP_TTL_SECONDS,
+    });
 
     await sendMail(
       user.email,
@@ -300,14 +296,11 @@ export const forgetPassword = async (req, res, next) => {
     }
 
     const otp = Math.floor(100000 + crypto.randomInt(900000)).toString();
-
     const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
 
-    user.resetPasswordOtp = hashedOtp;
-
-    user.resetPasswordOtpExpiry = Date.now() + 5 * 60 * 1000;
-
-    await user.save();
+    await cacheClient.set(`otp:password-reset:${user._id}`, hashedOtp, {
+      EX: OTP_TTL_SECONDS,
+    });
 
     await sendMail(
       user.email,
@@ -337,25 +330,24 @@ export const resetPassword = async (req, res, next) => {
       throw new AppError('User not found', 404);
     }
 
-    if (user.resetPasswordOtpExpiry < Date.now()) {
+    const otpKey = `otp:password-reset:${user._id}`;
+    const storedOtp = await cacheClient.get(otpKey);
+    if (!storedOtp) {
       throw new AppError('Password reset OTP has expired', 400);
     }
 
     const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
 
-    if (!crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(user.resetPasswordOtp))) {
+    if (!crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(storedOtp))) {
       throw new AppError('Invalid OTP', 400);
     }
 
     // Hash new password
     user.password = await userModel.hashPassword(newPassword);
 
-    // Clear reset password fields
-    user.resetPasswordOtp = undefined;
-    user.resetPasswordOtpExpiry = undefined;
-
     // Save user
     await user.save();
+    await cacheClient.del(otpKey);
 
     // Clear sensitive cookie if exists
     res.clearCookie('token');
