@@ -1,4 +1,5 @@
 import { createClient } from 'redis';
+import logger from '../loggers/winston.logger.js';
 import { config } from '../config/config.js';
 
 const client = createClient({
@@ -6,11 +7,11 @@ const client = createClient({
 });
 
 client.on('connect', () => {
-  console.info('Connected to Redis');
+  logger.info('Connected to Redis');
 });
 
 client.on('error', (error) => {
-  console.error({ err: error }, 'Redis connection error');
+  logger.error({ err: error }, 'Redis connection error');
 });
 
 await client.connect();

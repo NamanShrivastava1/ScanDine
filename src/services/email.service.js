@@ -1,52 +1,61 @@
 import nodemailer from 'nodemailer';
+import logger from '../loggers/winston.logger.js';
 import { config } from '../config/config.js';
-
-console.log('[EMAIL] Initializing SMTP transporter');
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
-  pool: false,
+
+  pool: true,
+  maxConnections: 3,
+  maxMessages: 100,
+
   connectionTimeout: 15000,
   greetingTimeout: 10000,
   socketTimeout: 20000,
+
   auth: {
+    type: 'OAuth2',
     user: config.EMAIL_USER,
-    pass: config.EMAIL_PASSWORD,
+    clientId: config.GOOGLE_CLIENT_ID,
+    clientSecret: config.GOOGLE_CLIENT_SECRET,
+    refreshToken: config.REFRESH_TOKEN,
   },
 });
-
-console.log('[EMAIL] Starting SMTP verification');
 
 transporter
   .verify()
   .then(() => {
-    console.log('[EMAIL] SMTP verification successful');
+    logger.info('[EMAIL] SMTP authentication successful');
   })
   .catch((error) => {
-    console.error('[EMAIL] SMTP verification failed:', {
+    logger.error('[EMAIL] SMTP authentication failed:', {
       message: error.message,
       code: error.code,
       command: error.command,
-      responseCode: error.responseCode,
     });
   });
 
 export const sendMail = async (email, subject, html) => {
-  console.log('[EMAIL] sendMail called');
+  if (!email || !subject || !html) {
+    throw new Error('Email, subject, and HTML content are required');
+  }
 
   try {
     const info = await transporter.sendMail({
-      from: config.EMAIL_USER,
+      from: `"ScanDine" <${config.EMAIL_USER}>`,
       to: email,
       subject,
       html,
     });
 
-    console.log('[EMAIL] Email sent:', info.messageId);
+    logger.info('[EMAIL] Email sent successfully:', {
+      messageId: info.messageId,
+      recipient: email,
+    });
 
     return info;
   } catch (error) {
-    console.error('[EMAIL] Sending failed:', {
+    logger.error('[EMAIL] Sending failed:', {
       message: error.message,
       code: error.code,
       command: error.command,
@@ -55,4 +64,8 @@ export const sendMail = async (email, subject, html) => {
 
     throw error;
   }
+};
+
+export const closeMailer = () => {
+  transporter.close();
 };
