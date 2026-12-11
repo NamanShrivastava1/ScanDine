@@ -231,7 +231,6 @@ export const verifyOtp = async (req, res, next) => {
       throw new AppError('Invalid OTP', 400);
     }
 
-    // Mark user as verified
     user.isVerified = true;
     await user.save();
     await cacheClient.del(otpKey);
@@ -342,14 +341,11 @@ export const resetPassword = async (req, res, next) => {
       throw new AppError('Invalid OTP', 400);
     }
 
-    // Hash new password
     user.password = await userModel.hashPassword(newPassword);
 
-    // Save user
     await user.save();
     await cacheClient.del(otpKey);
 
-    // Clear sensitive cookie if exists
     res.clearCookie('token');
 
     res.status(200).json({
