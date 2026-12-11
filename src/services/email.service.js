@@ -1,39 +1,36 @@
-import nodemailer from 'nodemailer';
-import logger from '../loggers/winston.logger.js';
+import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { config } from '../config/config.js';
+import logger from '../loggers/winston.logger.js';
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
+let cachedToken = { value: null, expiresAt: 0 };
 
-  pool: true,
-  maxConnections: 3,
-  maxMessages: 100,
+const getAccessToken = async () => {
+  if (cachedToken.value && Date.now() < cachedToken.expiresAt - 60_000) {
+    return cachedToken.value;
+  }
 
-  connectionTimeout: 15000,
-  greetingTimeout: 10000,
-  socketTimeout: 20000,
-
-  auth: {
-    type: 'OAuth2',
-    user: config.EMAIL_USER,
-    clientId: config.GOOGLE_CLIENT_ID,
-    clientSecret: config.GOOGLE_CLIENT_SECRET,
-    refreshToken: config.REFRESH_TOKEN,
-  },
-});
-
-transporter
-  .verify()
-  .then(() => {
-    logger.info('[EMAIL] SMTP authentication successful');
-  })
-  .catch((error) => {
-    logger.error('[EMAIL] SMTP authentication failed:', {
-      message: error.message,
-      code: error.code,
-      command: error.command,
-    });
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: config.GOOGLE_CLIENT_ID,
+      client_secret: config.GOOGLE_CLIENT_SECRET,
+      refresh_token: config.REFRESH_TOKEN,
+      grant_type: 'refresh_token',
+    }),
   });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(`Token refresh failed: ${data.error} - ${data.error_description}`);
+  }
+
+  cachedToken = {
+    value: data.access_token,
+    expiresAt: Date.now() + data.expires_in * 1000,
+  };
+  return cachedToken.value;
+};
 
 export const sendMail = async (email, subject, html) => {
   if (!email || !subject || !html) {
@@ -41,31 +38,40 @@ export const sendMail = async (email, subject, html) => {
   }
 
   try {
-    const info = await transporter.sendMail({
+    const accessToken = await getAccessToken();
+
+    const mime = await new MailComposer({
       from: `"ScanDine" <${config.EMAIL_USER}>`,
       to: email,
       subject,
       html,
+    })
+      .compile()
+      .build();
+
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ raw: mime.toString('base64url') }),
     });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || `Gmail API error ${res.status}`);
+    }
 
     logger.info('[EMAIL] Email sent successfully:', {
-      messageId: info.messageId,
+      messageId: data.id,
       recipient: email,
     });
-
-    return info;
+    return data;
   } catch (error) {
-    logger.error('[EMAIL] Sending failed:', {
-      message: error.message,
-      code: error.code,
-      command: error.command,
-      responseCode: error.responseCode,
-    });
-
+    logger.error('[EMAIL] Sending failed:', { message: error.message });
     throw error;
   }
 };
 
-export const closeMailer = () => {
-  transporter.close();
-};
+export const closeMailer = () => {};
