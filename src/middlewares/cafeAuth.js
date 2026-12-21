@@ -1,40 +1,51 @@
-import jwt from 'jsonwebtoken';
+const mongoose = require('mongoose');
+const cafeModel = require('../models/cafe.model');
 
-import blacklistTokenModel from '../models/blacklistToken.model.js';
-import cafeModel from '../models/cafe.model.js';
-import userModel from '../models/user.model.js';
-import AppError from '../utils/appError.js';
-
-export const authenticateCafe = async (req, res, next) => {
+const authenticateCafe = async (req, res, next) => {
   try {
-    const token = req.cookies.token || req.headers.authorization?.split(' ')[1];
-    if (!token) {
-      throw new AppError('Authentication token is missing', 401);
+    // 1. Check authenticated user
+    if (!req.user || !req.user._id) {
+      return res.status(401).json({
+        success: false,
+        message: 'User authentication required',
+      });
     }
 
-    const isBlacklisted = await blacklistTokenModel.findOne({ token });
-    if (isBlacklisted) {
-      throw new AppError('Session expired. Please log in again', 401);
+    // 2. Get requested cafe ID
+    const { cafeId } = req.params;
+
+    if (!cafeId || !mongoose.Types.ObjectId.isValid(cafeId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid cafe ID',
+      });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await userModel.findById(decoded._id).select('+password');
-    if (!user) {
-      throw new AppError('Invalid or expired token', 401);
-    }
+    // 3. Verify cafe belongs to authenticated user
+    const cafe = await cafeModel.findOne({
+      _id: cafeId,
+      user: req.user._id,
+    });
 
-    if (user.jwtVersion !== decoded.jwtVersion) {
-      throw new AppError('Session expired. Please login again', 401);
-    }
-
-    const cafe = await cafeModel.findOne({ user: user._id });
-    req.user = user;
     if (!cafe) {
-      throw new AppError('Cafe not found. Please register a cafe first', 403);
+      return res.status(403).json({
+        success: false,
+        message: 'You are not authorized to access this cafe',
+      });
     }
+
+    // 4. Attach authorized cafe to request
     req.cafe = cafe;
+
     next();
   } catch (error) {
-    next(error);
+    console.error('Cafe authentication error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
   }
 };
+
+module.exports = authenticateCafe;
