@@ -1,6 +1,7 @@
 import { validationResult } from 'express-validator';
 import QRCode from 'qrcode';
 
+import logger from '../loggers/winston.logger.js';
 import cafeModel from '../models/cafe.model.js';
 import menuModel from '../models/menu.model.js';
 import { sendMail } from '../services/email.service.js';
@@ -21,6 +22,16 @@ export const createCafe = async (req, res, next) => {
       throw new AppError('Cafe name, address, and phone number are required', 400);
     }
 
+    const existingUserCafe = await cafeModel.findOne({ user: req.user._id });
+    if (existingUserCafe) {
+      throw new AppError('A cafe already exists for this user', 400);
+    }
+
+    const existingPhoneCafe = await cafeModel.findOne({ phoneNo: phoneNo.trim() });
+    if (existingPhoneCafe) {
+      throw new AppError('Phone number is already used by another cafe', 400);
+    }
+
     const cafe = await cafeModel.create({
       cafename,
       address,
@@ -29,11 +40,18 @@ export const createCafe = async (req, res, next) => {
       user: req.user._id,
     });
 
-    await sendMail(
-      req.user.email,
-      'Thank you for registering your cafe with ScanDine',
-      cafeCreatedTemplate(req.user.fullname, cafename)
-    );
+    try {
+      await sendMail(
+        req.user.email,
+        'Thank you for registering your cafe with ScanDine',
+        cafeCreatedTemplate(req.user.fullname, cafename)
+      );
+    } catch (emailError) {
+      logger.warn('[CAFE] Welcome email failed after cafe creation', {
+        cafeId: cafe._id.toString(),
+        error: emailError.message,
+      });
+    }
 
     res.status(201).json({
       message: 'Cafe information added successfully',
@@ -64,8 +82,7 @@ export const showCafeInfo = async (req, res, next) => {
 
 export const generateQRCode = async (req, res, next) => {
   try {
-    const userId = req.user._id;
-    const cafe = await cafeModel.findOne({ user: userId });
+    const cafe = req.cafe || (await cafeModel.findOne({ user: req.user._id }));
 
     if (!cafe) {
       throw new AppError('Cafe not found for this user', 404);
@@ -82,6 +99,7 @@ export const generateQRCode = async (req, res, next) => {
       message: 'QR code ready',
       qrCode: cafe.qrCode,
       cafeId: cafe._id,
+      cafename: cafe.cafename,
     });
   } catch (error) {
     next(error);

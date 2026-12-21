@@ -2,9 +2,19 @@ import ImageKit from '@imagekit/nodejs';
 
 import { config } from '../config/config.js';
 
-const client = new ImageKit({
-  privateKey: config.IMAGEKIT_PRIVATE_KEY,
-});
+let clientInstance = null;
+
+function getClient() {
+  if (!config.IMAGEKIT_PRIVATE_KEY) {
+    throw new Error('ImageKit is not configured (missing IMAGEKIT_PRIVATE_KEY)');
+  }
+  if (!clientInstance) {
+    clientInstance = new ImageKit({
+      privateKey: config.IMAGEKIT_PRIVATE_KEY,
+    });
+  }
+  return clientInstance;
+}
 
 function getFolderPath(folder) {
   if (!folder) return '/scandine';
@@ -34,7 +44,7 @@ export async function uploadFile(file, fileName, folder = 'scandine') {
   try {
     const fileData = getImageKitFileData(file);
 
-    const result = await client.files.upload({
+    const result = await getClient().files.upload({
       file: fileData,
       fileName,
       folder: getFolderPath(folder),
@@ -60,7 +70,7 @@ export async function uploadMultipleFiles(files, fileNames, folder = 'scandine')
       try {
         const fileData = getImageKitFileData(files[i]);
 
-        const result = await client.files.upload({
+        const result = await getClient().files.upload({
           file: fileData,
           fileName: fileNames[i],
           folder: folderPath,
@@ -91,7 +101,7 @@ export async function uploadMultipleFiles(files, fileNames, folder = 'scandine')
 
 export async function deleteFile(fileId) {
   try {
-    await client.files.delete(fileId);
+    await getClient().files.delete(fileId);
     return true;
   } catch (error) {
     throw new Error(`ImageKit delete failed: ${error.message}`);

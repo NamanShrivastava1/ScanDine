@@ -97,4 +97,16 @@ export const clearAuthCookies = (res) => {
   res.clearCookie('refreshToken', { ...cookieDefaults(), path: REFRESH_COOKIE_PATH });
 };
 
-export const isTrustedOrigin = (origin) => config.CLIENT_ORIGINS.includes(origin);
+export const isTrustedOrigin = (origin, referer) => {
+  if (origin) {
+    return config.CLIENT_ORIGINS.includes(origin);
+  }
+  if (referer) {
+    try {
+      return config.CLIENT_ORIGINS.includes(new URL(referer).origin);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};

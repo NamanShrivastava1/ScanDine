@@ -1,5 +1,7 @@
 import { validationResult } from 'express-validator';
+import mongoose from 'mongoose';
 
+import logger from '../loggers/winston.logger.js';
 import menuModel from '../models/menu.model.js';
 import { deleteFile, uploadMultipleFiles } from '../services/storage.service.js';
 import AppError from '../utils/appError.js';
@@ -12,9 +14,20 @@ export const addMenuItems = async (req, res, next) => {
       throw new AppError(error.array()[0].msg || 'Validation failed', 400);
     }
 
-    const { dishName, halfPrice, fullPrice, category, description } = req.body;
+    const { dishName, halfPrice, fullPrice, price, category, description } = req.body;
 
-    if (!dishName || !category || (!halfPrice && !fullPrice)) {
+    const resolvedHalfPrice =
+      halfPrice !== undefined && halfPrice !== '' && halfPrice !== null
+        ? Number(halfPrice)
+        : undefined;
+    const resolvedFullPrice =
+      fullPrice !== undefined && fullPrice !== '' && fullPrice !== null
+        ? Number(fullPrice)
+        : price !== undefined && price !== '' && price !== null && resolvedHalfPrice === undefined
+          ? Number(price)
+          : undefined;
+
+    if (!dishName || !category || (resolvedHalfPrice === undefined && resolvedFullPrice === undefined)) {
       throw new AppError(
         'Dish name, category, and at least one price (half or full) are required',
         400
@@ -27,12 +40,12 @@ export const addMenuItems = async (req, res, next) => {
 
     const menu = await menuModel.create({
       dishName,
-      halfPrice: halfPrice || undefined,
-      fullPrice: fullPrice || undefined,
+      halfPrice: resolvedHalfPrice,
+      fullPrice: resolvedFullPrice,
       category,
       description,
       image,
-      isChefSpecial: req.body.isChefSpecial || false,
+      isChefSpecial: Boolean(req.body.isChefSpecial),
       cafe: req.cafe._id,
     });
 
@@ -49,8 +62,8 @@ export const getMenuItemsByCafe = async (req, res, next) => {
   try {
     const { cafeId } = req.params;
 
-    if (!cafeId) {
-      throw new AppError('Cafe ID is required', 400);
+    if (!cafeId || !mongoose.Types.ObjectId.isValid(cafeId)) {
+      throw new AppError('Invalid cafe ID', 400);
     }
 
     const menuItems = await menuModel.find({ cafe: cafeId });
@@ -67,29 +80,79 @@ export const updateMenuItem = async (req, res, next) => {
   try {
     const { menuItemId } = req.params;
 
-    if (!menuItemId) {
-      throw new AppError('Menu item ID is required', 400);
+    if (!menuItemId || !mongoose.Types.ObjectId.isValid(menuItemId)) {
+      throw new AppError('Invalid menu item ID', 400);
+    }
+
+    const existingItem = await menuModel.findOne({ _id: menuItemId, cafe: req.cafe._id });
+    if (!existingItem) {
+      throw new AppError('Menu item not found', 404);
     }
 
     const { dishName, halfPrice, fullPrice, category, description, isChefSpecial } = req.body;
 
-    const updateFields = {};
-    if (dishName !== undefined) updateFields.dishName = dishName;
-    if (halfPrice !== undefined) updateFields.halfPrice = halfPrice;
-    if (fullPrice !== undefined) updateFields.fullPrice = fullPrice;
-    if (category !== undefined) updateFields.category = category;
-    if (description !== undefined) updateFields.description = description;
-    if (isChefSpecial !== undefined) updateFields.isChefSpecial = isChefSpecial;
+    const setFields = {};
+    const unsetFields = {};
 
-    if (Object.keys(updateFields).length === 0) {
+    if (dishName !== undefined) setFields.dishName = dishName;
+    if (category !== undefined) setFields.category = category;
+    if (description !== undefined) setFields.description = description;
+    if (isChefSpecial !== undefined) setFields.isChefSpecial = Boolean(isChefSpecial);
+
+    if (halfPrice !== undefined) {
+      if (halfPrice === null || halfPrice === '') {
+        unsetFields.halfPrice = 1;
+      } else {
+        const parsed = Number(halfPrice);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          throw new AppError('Half price must be a positive number', 400);
+        }
+        setFields.halfPrice = parsed;
+      }
+    }
+
+    if (fullPrice !== undefined) {
+      if (fullPrice === null || fullPrice === '') {
+        unsetFields.fullPrice = 1;
+      } else {
+        const parsed = Number(fullPrice);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          throw new AppError('Full price must be a positive number', 400);
+        }
+        setFields.fullPrice = parsed;
+      }
+    }
+
+    if (Object.keys(setFields).length === 0 && Object.keys(unsetFields).length === 0) {
       throw new AppError('At least one field is required to update', 400);
     }
 
-    const updatedMenu = await menuModel.findByIdAndUpdate(menuItemId, updateFields, { new: true });
+    const resultingHalf =
+      unsetFields.halfPrice !== undefined
+        ? undefined
+        : setFields.halfPrice !== undefined
+          ? setFields.halfPrice
+          : existingItem.halfPrice;
+    const resultingFull =
+      unsetFields.fullPrice !== undefined
+        ? undefined
+        : setFields.fullPrice !== undefined
+          ? setFields.fullPrice
+          : existingItem.fullPrice;
 
-    if (!updatedMenu) {
-      throw new AppError('Menu item not found', 404);
+    if (resultingHalf === undefined && resultingFull === undefined) {
+      throw new AppError('At least one price (half or full) is required', 400);
     }
+
+    const updateQuery = {};
+    if (Object.keys(setFields).length > 0) updateQuery.$set = setFields;
+    if (Object.keys(unsetFields).length > 0) updateQuery.$unset = unsetFields;
+
+    const updatedMenu = await menuModel.findOneAndUpdate(
+      { _id: menuItemId, cafe: req.cafe._id },
+      updateQuery,
+      { new: true, runValidators: true }
+    );
 
     res.status(200).json({
       message: 'Menu item updated successfully',
@@ -104,14 +167,25 @@ export const deleteMenuItem = async (req, res, next) => {
   try {
     const { menuItemId } = req.params;
 
-    if (!menuItemId) {
-      throw new AppError('Menu item ID is required', 400);
+    if (!menuItemId || !mongoose.Types.ObjectId.isValid(menuItemId)) {
+      throw new AppError('Invalid menu item ID', 400);
     }
 
-    const deletedMenuItem = await menuModel.findByIdAndDelete(menuItemId);
+    const deletedMenuItem = await menuModel.findOneAndDelete({
+      _id: menuItemId,
+      cafe: req.cafe._id,
+    });
 
     if (!deletedMenuItem) {
       throw new AppError('Menu item not found', 404);
+    }
+
+    if (deletedMenuItem.images && Array.isArray(deletedMenuItem.images)) {
+      await Promise.allSettled(
+        deletedMenuItem.images.filter((img) => img.fileId).map((img) => deleteFile(img.fileId))
+      ).catch((err) => {
+        logger.warn('Failed to cleanup menu item images on delete', { error: err.message });
+      });
     }
 
     res.status(200).json({
@@ -141,14 +215,14 @@ export const publicMenuController = async (req, res, next) => {
   try {
     const { cafeId } = req.params;
 
-    if (!cafeId) {
-      throw new AppError('Cafe ID is required', 400);
+    if (!cafeId || !mongoose.Types.ObjectId.isValid(cafeId)) {
+      throw new AppError('Invalid cafe ID', 400);
     }
 
     // Fetch from DB
     const menuItems = await menuModel
       .find({ cafe: cafeId, isAvailable: true })
-      .select('dishName description price halfPrice fullPrice image category isChefSpecial');
+      .select('dishName description halfPrice fullPrice images category isChefSpecial isAvailable');
 
     if (!menuItems || menuItems.length === 0) {
       const emptyResponse = { categories: [] };
@@ -181,11 +255,11 @@ export const toggleMenuItemAvailability = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    if (!id) {
-      throw new AppError('Menu item ID is required', 400);
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      throw new AppError('Invalid menu item ID', 400);
     }
 
-    const menuItem = await menuModel.findById(id);
+    const menuItem = await menuModel.findOne({ _id: id, cafe: req.cafe._id });
 
     if (!menuItem) {
       throw new AppError('Menu item not found', 404);
@@ -208,8 +282,8 @@ export const uploadMenuItemImages = async (req, res, next) => {
   try {
     const { menuItemId } = req.params;
 
-    if (!menuItemId) {
-      throw new AppError('Menu item ID is required', 400);
+    if (!menuItemId || !mongoose.Types.ObjectId.isValid(menuItemId)) {
+      throw new AppError('Invalid menu item ID', 400);
     }
 
     if (!req.files || req.files.length === 0) {
@@ -220,7 +294,7 @@ export const uploadMenuItemImages = async (req, res, next) => {
       throw new AppError('Maximum 5 images allowed per menu item', 400);
     }
 
-    const menuItem = await menuModel.findById(menuItemId);
+    const menuItem = await menuModel.findOne({ _id: menuItemId, cafe: req.cafe._id });
 
     if (!menuItem) {
       throw new AppError('Menu item not found', 404);

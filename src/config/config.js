@@ -44,7 +44,7 @@ export const config = {
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
   REFRESH_TOKEN: process.env.REFRESH_TOKEN,
   EMAIL_USER: process.env.EMAIL_USER,
-  IMAGE_KIT_PRIVATE_KEY: process.env.IMAGEKIT_PRIVATE_KEY,
+  IMAGEKIT_PRIVATE_KEY: process.env.IMAGEKIT_PRIVATE_KEY,
   REDIS_URL: process.env.REDIS_URL,
 };
 
@@ -60,7 +60,7 @@ export const warnOptionalVars = (logger) => {
       !config.REFRESH_TOKEN
     )
       logger.warn('Email service not configured');
-    if (!config.IMAGE_KIT_PRIVATE_KEY)
+    if (!config.IMAGEKIT_PRIVATE_KEY)
       logger.warn('ImageKit not configured — image uploads will fail');
   }
 };

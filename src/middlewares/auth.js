@@ -15,7 +15,7 @@ export const getAuthenticatedUser = async (req) => {
 
   if (
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
-    !isTrustedOrigin(req.get('origin'))
+    !isTrustedOrigin(req.get('origin'), req.get('referer'))
   ) {
     throw new AppError('Untrusted request origin', 403);
   }
@@ -41,7 +41,7 @@ export const getAuthenticatedUser = async (req) => {
 };
 
 export const requireTrustedOrigin = (req, res, next) => {
-  if (!isTrustedOrigin(req.get('origin'))) {
+  if (!isTrustedOrigin(req.get('origin'), req.get('referer'))) {
     return next(new AppError('Untrusted request origin', 403));
   }
   next();

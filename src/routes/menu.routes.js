@@ -12,7 +12,7 @@ const router = express.Router();
  * @description Add a new menu item to the cafe
  * @access      Private (Authenticated Cafe Owner)
  */
-router.post('/', validateMenu, cafeMiddleware.authenticateCafe, menuController.addMenuItems);
+router.post('/', cafeMiddleware.authenticateCafe, validateMenu, menuController.addMenuItems);
 
 /**
  * @route       GET /api/v1/menu/my-menu

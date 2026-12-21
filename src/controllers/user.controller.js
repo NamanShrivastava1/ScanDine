@@ -66,7 +66,10 @@ export const registerUser = async (req, res, next) => {
       throw new AppError(error.array()[0].msg || 'Validation failed', 400);
     }
 
-    const { fullname, email, mobile, password } = req.body;
+    const fullname = req.body.fullname?.trim();
+    const email = req.body.email?.trim().toLowerCase();
+    const mobile = req.body.mobile?.trim();
+    const password = req.body.password;
 
     if (!fullname || !email || !mobile || !password) {
       throw new AppError('All fields are required', 400);
@@ -164,7 +167,8 @@ export const loginUser = async (req, res, next) => {
       throw new AppError(error.array()[0].msg || 'Validation failed', 400);
     }
 
-    const { email, password } = req.body;
+    const email = req.body.email?.trim().toLowerCase();
+    const password = req.body.password;
 
     if (!email || !password) {
       throw new AppError('Email and password are required', 400);
@@ -175,13 +179,15 @@ export const loginUser = async (req, res, next) => {
       throw new AppError('Invalid email or password', 401);
     }
 
-    if (!user.isVerified) {
-      throw new AppError('You are not Verified', 403);
-    }
-
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       throw new AppError('Invalid email or password', 401);
+    }
+
+    if (!user.isVerified) {
+      const err = new AppError('Email not verified. Please verify your email to continue.', 403);
+      err.data = { userId: user._id };
+      throw err;
     }
 
     const tokenPair = await createTokenPair(user);
@@ -359,9 +365,14 @@ export const verifyOtp = async (req, res, next) => {
       throw new AppError('OTP has expired. Please request a new one', 400);
     }
 
-    const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
+    const normalizedOtp = String(otp).trim();
+    const hashedOtp = crypto.createHash('sha256').update(normalizedOtp).digest('hex');
 
-    const isOtpValid = crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(storedOtp));
+    const hashedBuffer = Buffer.from(hashedOtp);
+    const storedBuffer = Buffer.from(storedOtp);
+    const isOtpValid =
+      hashedBuffer.length === storedBuffer.length &&
+      crypto.timingSafeEqual(hashedBuffer, storedBuffer);
 
     if (!isOtpValid) {
       throw new AppError('Invalid OTP', 400);
@@ -401,11 +412,19 @@ export const resendOtp = async (req, res, next) => {
       EX: OTP_TTL_SECONDS,
     });
 
-    await sendMail(
-      user.email,
-      'Your New ScanDine Verification Code',
-      resendOtpTemplate(user.fullname, otp)
-    );
+    try {
+      await sendMail(
+        user.email,
+        'Your New ScanDine Verification Code',
+        resendOtpTemplate(user.fullname, otp)
+      );
+    } catch (emailError) {
+      logger.error('[AUTH] Failed to resend verification OTP email', {
+        userId: user._id.toString(),
+        error: emailError.message,
+      });
+      throw new AppError('Unable to send verification email. Please try again later.', 503);
+    }
 
     res.status(200).json({
       message: 'OTP sent successfully. Please verify your email',
@@ -418,7 +437,7 @@ export const resendOtp = async (req, res, next) => {
 
 export const forgetPassword = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = req.body.email?.trim().toLowerCase();
 
     if (!email) {
       throw new AppError('Email is required', 400);
@@ -437,11 +456,19 @@ export const forgetPassword = async (req, res, next) => {
       EX: OTP_TTL_SECONDS,
     });
 
-    await sendMail(
-      user.email,
-      'Reset Your ScanDine Password',
-      resetPasswordTemplate(user.fullname, otp)
-    );
+    try {
+      await sendMail(
+        user.email,
+        'Reset Your ScanDine Password',
+        resetPasswordTemplate(user.fullname, otp)
+      );
+    } catch (emailError) {
+      logger.error('[AUTH] Failed to send password reset email', {
+        userId: user._id.toString(),
+        error: emailError.message,
+      });
+      throw new AppError('Unable to send password reset email. Please try again later.', 503);
+    }
 
     res.status(200).json({
       message: 'Password reset OTP sent successfully',
@@ -460,6 +487,10 @@ export const resetPassword = async (req, res, next) => {
       throw new AppError('User ID, OTP, and new password are required', 400);
     }
 
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
+      throw new AppError('Password must be at least 6 characters long', 400);
+    }
+
     const user = await userModel.findById(userId).select('+password');
     if (!user) {
       throw new AppError('User not found', 404);
@@ -471,9 +502,15 @@ export const resetPassword = async (req, res, next) => {
       throw new AppError('Password reset OTP has expired', 400);
     }
 
-    const hashedOtp = crypto.createHash('sha256').update(otp).digest('hex');
+    const normalizedOtp = String(otp).trim();
+    const hashedOtp = crypto.createHash('sha256').update(normalizedOtp).digest('hex');
+    const hashedBuffer = Buffer.from(hashedOtp);
+    const storedBuffer = Buffer.from(storedOtp);
 
-    if (!crypto.timingSafeEqual(Buffer.from(hashedOtp), Buffer.from(storedOtp))) {
+    if (
+      hashedBuffer.length !== storedBuffer.length ||
+      !crypto.timingSafeEqual(hashedBuffer, storedBuffer)
+    ) {
       throw new AppError('Invalid OTP', 400);
     }
 

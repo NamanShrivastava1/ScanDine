@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import multer from 'multer';
 
 import morganLogger from './loggers/morgan.logger.js';
 import cafeRoutes from './routes/cafe.routes.js';
@@ -35,28 +36,41 @@ app.use(
 const publicLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 1000,
-  message: { error: 'Too many requests. Please slow down.' },
+  message: { status: 'fail', message: 'Too many requests. Please slow down.' },
 });
 
 // Auth APIs (strict)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 20,
-  message: { error: 'Too many authentication attempts.' },
+  message: { status: 'fail', message: 'Too many authentication attempts. Please try again later.' },
 });
 
-// Login APIs (very strict)
+// Refresh API (called automatically on session checks across tabs/pages)
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  message: { status: 'fail', message: 'Too many session refresh attempts. Please log in again.' },
+});
+
+// Login APIs (strict)
 const loginLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
-  max: 5,
-  message: { error: 'Too many login attempts.' },
+  max: 10,
+  message: { status: 'fail', message: 'Too many login attempts. Please try again in a few minutes.' },
 });
 
-// OTP APIs (extremely strict)
-const otpLimiter = rateLimit({
+// OTP APIs
+const verifyOtpLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
-  max: 3,
-  message: { error: 'Too many OTP requests.' },
+  max: 10,
+  message: { status: 'fail', message: 'Too many OTP verification attempts. Please wait a few minutes.' },
+});
+
+const resendOtpLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 5,
+  message: { status: 'fail', message: 'Too many OTP resend requests. Please wait a few minutes.' },
 });
 
 // Public routes
@@ -66,14 +80,14 @@ app.use('/api/v1/menu/public', publicLimiter);
 // Auth routes
 app.use('/api/v1/users/register', authLimiter);
 app.use('/api/v1/users/forget-password', authLimiter);
-app.use('/api/v1/users/refresh', authLimiter);
+app.use('/api/v1/users/refresh', refreshLimiter);
 
 // Login route
 app.use('/api/v1/users/login', loginLimiter);
 
 // OTP routes
-app.use('/api/v1/users/verify-otp', otpLimiter);
-app.use('/api/v1/users/resend-otp', otpLimiter);
+app.use('/api/v1/users/verify-otp', verifyOtpLimiter);
+app.use('/api/v1/users/resend-otp', resendOtpLimiter);
 
 // Routes
 app.use('/api/v1/users', userRoutes);
@@ -125,9 +139,25 @@ app.use((error, req, res, _next) => {
       .join(', ');
   }
 
+  if (error instanceof multer.MulterError) {
+    error.statusCode = 400;
+    error.status = 'fail';
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      error.message = 'File size exceeds the 5MB limit';
+    } else if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+      error.message = 'Too many files uploaded or unexpected file field';
+    }
+  }
+
+  if (error.message === 'Only image files are allowed') {
+    error.statusCode = 400;
+    error.status = 'fail';
+  }
+
   res.status(error.statusCode).json({
     status: error.status,
     message: error.message,
+    ...(error.data && typeof error.data === 'object' ? error.data : {}),
     ...(process.env.NODE_ENV === 'development' && { stack: error.stack }),
   });
 });

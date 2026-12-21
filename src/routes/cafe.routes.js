@@ -15,8 +15,8 @@ const router = express.Router();
  */
 router.post(
   '/createCafe',
-  validateCafe,
   userMiddleware.authenticateUser,
+  validateCafe,
   cafeController.createCafe
 );
 
