@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-const requiredVars = ['MONGO_URI', 'JWT_SECRET'];
+const requiredVars = ['MONGO_URI'];
 
 requiredVars.forEach((key) => {
   if (!process.env[key]) {
@@ -9,11 +9,37 @@ requiredVars.forEach((key) => {
   }
 });
 
+const accessTokenSecret = process.env.ACCESS_TOKEN_SECRET;
+const refreshTokenSecret = process.env.REFRESH_TOKEN_SECRET;
+
+if (!accessTokenSecret) {
+  throw new Error('Missing required environment variable: ACCESS_TOKEN_SECRET');
+}
+
+if (!refreshTokenSecret) {
+  throw new Error('Missing required environment variable: REFRESH_TOKEN_SECRET');
+}
+
+if (Buffer.byteLength(accessTokenSecret) < 32 || Buffer.byteLength(refreshTokenSecret) < 32) {
+  throw new Error('Access and refresh token secrets must each be at least 32 bytes long');
+}
+
+if (accessTokenSecret === refreshTokenSecret) {
+  throw new Error('ACCESS_TOKEN_SECRET and REFRESH_TOKEN_SECRET must be different');
+}
+
 export const config = {
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: process.env.PORT || 4000,
   MONGO_URI: process.env.MONGO_URI,
-  JWT_SECRET: process.env.JWT_SECRET,
+  ACCESS_TOKEN_SECRET: accessTokenSecret,
+  REFRESH_TOKEN_SECRET: refreshTokenSecret,
+  CLIENT_ORIGINS: (
+    process.env.CLIENT_ORIGINS || 'http://localhost:8080,https://scan-dine.vercel.app'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
   REFRESH_TOKEN: process.env.REFRESH_TOKEN,

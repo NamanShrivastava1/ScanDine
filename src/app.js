@@ -9,6 +9,7 @@ import cafeRoutes from './routes/cafe.routes.js';
 import menuRoutes from './routes/menu.routes.js';
 import userRoutes from './routes/user.routes.js';
 import AppError from './utils/appError.js';
+import { config } from './config/config.js';
 
 const app = express();
 
@@ -19,11 +20,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(helmet({ crossOriginResourcePolicy: false }));
 
-const allowedOrigins = ['http://localhost:8080', 'https://scan-dine.vercel.app'];
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      if (!origin || config.CLIENT_ORIGINS.includes(origin)) return callback(null, true);
       return callback(new AppError('Not allowed by CORS', 403));
     },
     credentials: true,
@@ -66,6 +66,7 @@ app.use('/api/v1/menu/public', publicLimiter);
 // Auth routes
 app.use('/api/v1/users/register', authLimiter);
 app.use('/api/v1/users/forget-password', authLimiter);
+app.use('/api/v1/users/refresh', authLimiter);
 
 // Login route
 app.use('/api/v1/users/login', loginLimiter);

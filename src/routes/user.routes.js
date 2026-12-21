@@ -21,6 +21,13 @@ router.post('/register', validateRegistration, userController.registerUser);
 router.post('/login', validateLogin, userController.loginUser);
 
 /**
+ * @route       POST /api/v1/users/refresh
+ * @description Rotate the refresh token and issue a new access token
+ * @access      Public (refresh cookie + trusted origin required)
+ */
+router.post('/refresh', middleware.requireTrustedOrigin, userController.refreshAuthToken);
+
+/**
  * @route       GET /api/v1/users/dashboard/profile
  * @description Get user profile data for dashboard
  * @access      Private (Authenticated User)

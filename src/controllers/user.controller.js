@@ -1,10 +1,22 @@
 import crypto from 'crypto';
 
+import mongoose from 'mongoose';
 import { validationResult } from 'express-validator';
 
-import blackListTokenModel from '../models/blacklistToken.model.js';
+import refreshSessionModel from '../models/refreshSession.model.js';
 import userModel from '../models/user.model.js';
 import cacheClient from '../services/cache.service.js';
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_SECONDS,
+  clearAuthCookies,
+  createAccessToken,
+  createRefreshToken,
+  hashToken,
+  setAuthCookies,
+  tokenHashesMatch,
+  verifyRefreshToken,
+} from '../services/authToken.service.js';
 import { sendMail } from '../services/email.service.js';
 import AppError from '../utils/appError.js';
 import {
@@ -14,6 +26,32 @@ import {
 } from '../utils/emailTemplates.js';
 
 const OTP_TTL_SECONDS = 5 * 60;
+
+const createTokenPair = async (user, familyId = new mongoose.Types.ObjectId()) => {
+  const sessionId = new mongoose.Types.ObjectId();
+  const refreshToken = createRefreshToken(user, sessionId);
+  const accessToken = createAccessToken(user, sessionId);
+
+  await refreshSessionModel.create({
+    _id: sessionId,
+    user: user._id,
+    familyId,
+    tokenHash: hashToken(refreshToken),
+    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000),
+  });
+
+  return { accessToken, refreshToken, sessionId };
+};
+
+const respondWithTokens = (res, tokenPair, message) => {
+  setAuthCookies(res, tokenPair.accessToken, tokenPair.refreshToken);
+  res.status(200).json({
+    message,
+    accessToken: tokenPair.accessToken,
+    tokenType: 'Bearer',
+    expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+  });
+};
 
 export const sanitizeUser = (user) => {
   return {
@@ -96,7 +134,7 @@ export const loginUser = async (req, res, next) => {
     }
 
     if (!user.isVerified) {
-      throw new AppError('You are not Verified');
+      throw new AppError('You are not Verified', 403);
     }
 
     const isMatch = await user.comparePassword(password);
@@ -104,21 +142,84 @@ export const loginUser = async (req, res, next) => {
       throw new AppError('Invalid email or password', 401);
     }
 
-    user.jwtVersion += 1;
-    await user.save();
+    const tokenPair = await createTokenPair(user);
+    respondWithTokens(res, tokenPair, 'Login successful');
+  } catch (error) {
+    next(error);
+  }
+};
 
-    const token = user.generateAuthToken();
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
-    });
+export const refreshAuthToken = async (req, res, next) => {
+  try {
+    const presentedToken = req.cookies?.refreshToken;
+    if (!presentedToken) {
+      clearAuthCookies(res);
+      throw new AppError('Refresh token is missing', 401);
+    }
 
-    res.status(200).json({
-      message: 'Login successful',
-      // token,
-    });
+    let decoded;
+    try {
+      decoded = verifyRefreshToken(presentedToken);
+    } catch (error) {
+      clearAuthCookies(res);
+      throw error;
+    }
+
+    const session = await refreshSessionModel
+      .findOne({ _id: decoded.sid, user: decoded.sub })
+      .select('+tokenHash');
+    if (!session) {
+      clearAuthCookies(res);
+      throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    const now = new Date();
+    const presentedHash = hashToken(presentedToken);
+    if (
+      session.revokedAt ||
+      session.expiresAt <= now ||
+      !tokenHashesMatch(session.tokenHash, presentedHash)
+    ) {
+      await refreshSessionModel.updateMany(
+        { familyId: session.familyId, revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
+      clearAuthCookies(res);
+      throw new AppError('Refresh token reuse detected. Please log in again', 401);
+    }
+
+    const user = await userModel.findById(session.user);
+    if (!user || user.jwtVersion !== decoded.jwtVersion) {
+      await refreshSessionModel.updateMany(
+        { familyId: session.familyId, revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
+      clearAuthCookies(res);
+      throw new AppError('Session expired. Please log in again', 401);
+    }
+
+    const tokenPair = await createTokenPair(user, session.familyId);
+    const rotation = await refreshSessionModel.updateOne(
+      {
+        _id: session._id,
+        tokenHash: presentedHash,
+        revokedAt: null,
+        expiresAt: { $gt: now },
+      },
+      { $set: { revokedAt: now } }
+    );
+
+    if (rotation.modifiedCount !== 1) {
+      await refreshSessionModel.deleteOne({ _id: tokenPair.sessionId });
+      await refreshSessionModel.updateMany(
+        { familyId: session.familyId, revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
+      clearAuthCookies(res);
+      throw new AppError('Refresh token reuse detected. Please log in again', 401);
+    }
+
+    respondWithTokens(res, tokenPair, 'Token refreshed successfully');
   } catch (error) {
     next(error);
   }
@@ -162,20 +263,12 @@ export const getCurrentUser = (req, res, next) => {
 
 export const logoutUser = async (req, res, next) => {
   try {
-    const token = req.cookies.token || req.headers.authorization?.split(' ')[1];
+    await refreshSessionModel.updateOne(
+      { _id: req.auth.sid, user: req.user._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
-    if (!token) {
-      throw new AppError('No token provided to logout', 400);
-    }
-
-    await blackListTokenModel.create({ token });
-
-    res.clearCookie('token', {
-      httpOnly: true,
-      sameSite: 'None',
-      secure: true,
-    });
-
+    clearAuthCookies(res);
     res.status(200).json({ message: 'Logged out successfully' });
   } catch (error) {
     next(error);
@@ -191,7 +284,8 @@ export const deleteUser = async (req, res, next) => {
       throw new AppError('User not found', 404);
     }
 
-    res.clearCookie('token');
+    await refreshSessionModel.deleteMany({ user: userId });
+    clearAuthCookies(res);
     res.status(200).json({
       message: 'User account and associated data deleted successfully',
     });
@@ -342,11 +436,16 @@ export const resetPassword = async (req, res, next) => {
     }
 
     user.password = await userModel.hashPassword(newPassword);
+    user.jwtVersion += 1;
 
     await user.save();
+    await refreshSessionModel.updateMany(
+      { user: user._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
     await cacheClient.del(otpKey);
 
-    res.clearCookie('token');
+    clearAuthCookies(res);
 
     res.status(200).json({
       message: 'Password reset successful. Please login with your new password',

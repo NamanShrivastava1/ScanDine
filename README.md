@@ -148,7 +148,9 @@ Create a `.env` file in the project root:
 NODE_ENV=development
 PORT=3000
 MONGO_URI=mongodb+srv://<user>:<password>@cluster.mongodb.net/<db>
-JWT_SECRET=<random-secret-string>
+ACCESS_TOKEN_SECRET=<unique-random-secret-at-least-32-bytes>
+REFRESH_TOKEN_SECRET=<different-unique-random-secret-at-least-32-bytes>
+CLIENT_ORIGINS=http://localhost:8080,https://scan-dine.vercel.app
 
 # ── Email (Google OAuth2) ────────────────────────────
 EMAIL_USER=your-email@gmail.com
@@ -160,7 +162,7 @@ REFRESH_TOKEN=<google-oauth-refresh-token>
 IMAGEKIT_PRIVATE_KEY=<imagekit-private-key>
 ```
 
-> **Note:** `MONGO_URI` and `JWT_SECRET` are **required**. The server will not start without them. All other variables are optional in development but will log warnings in production if missing.
+> **Note:** `MONGO_URI`, `ACCESS_TOKEN_SECRET` (or legacy `JWT_SECRET`), and `REFRESH_TOKEN_SECRET` are required. Use separate, randomly generated secrets of at least 32 bytes. `CLIENT_ORIGINS` is a comma-separated allowlist used for CORS and cookie-authenticated state-changing requests.
 
 ---
 
@@ -181,14 +183,15 @@ Base URL: `/api/v1`
 | Method | Endpoint             | Auth    | Description                            |
 | ------ | -------------------- | ------- | -------------------------------------- |
 | POST   | `/register`          | Public  | Register a new user                    |
-| POST   | `/login`             | Public  | Login and receive JWT cookie           |
+| POST   | `/login`             | Public  | Login and receive access/refresh cookies |
+| POST   | `/refresh`           | Public  | Rotate refresh token and issue access token |
 | POST   | `/verify-otp`        | Public  | Verify email OTP                       |
 | POST   | `/resend-otp`        | Public  | Resend verification OTP                |
 | POST   | `/forget-password`   | Public  | Request password reset OTP             |
 | POST   | `/reset-password`    | Private | Reset password with OTP                |
 | GET    | `/me`                | Private | Get current user                       |
 | GET    | `/dashboard/profile` | Private | Get profile for dashboard              |
-| POST   | `/logout`            | Private | Logout (blacklists token)              |
+| POST   | `/logout`            | Private | Revoke the current session              |
 | DELETE | `/delete`            | Private | Delete account + all owned cafes/menus |
 
 ---
@@ -223,27 +226,32 @@ Base URL: `/api/v1`
 
 ## Authentication
 
-The API uses **JWT tokens** stored in HTTP-only cookies.
+The API uses short-lived access JWTs and rotating refresh JWTs. Both are stored in HTTP-only cookies; the access token is also returned in the login/refresh response for clients that use the `Authorization: Bearer` header. Refresh tokens are stored in MongoDB only as SHA-256 hashes.
 
 ### Flow
 
 1. **Register** → an OTP is sent to the user's email.
 2. **Verify OTP** → account is activated.
-3. **Login** → a signed JWT is set as an `httpOnly` cookie (valid for 7 days).
-4. **Authenticated requests** → the cookie (or `Authorization: Bearer <token>` header) is verified on every private route.
-5. **Logout** → the token is added to a blacklist collection (auto-expires after 24 hours).
+3. **Login** → a signed access token (15 minutes) and refresh token (30 days) are set as `httpOnly` cookies.
+4. **Authenticated requests** → use the access cookie or `Authorization: Bearer <access-token>`. The server validates the signature, token type, user version, and active session.
+5. **Refresh** → send `POST /api/v1/users/refresh` with credentials enabled. The refresh cookie is rotated; the previous token is revoked and reuse revokes its session family. A trusted `Origin` is required.
+6. **Logout** → `POST /api/v1/users/logout` revokes the current session and clears both cookies.
+
+Cookies use `Secure` and `SameSite=None` in production (to support the deployed cross-origin frontend), and `SameSite=Lax` for local development. Cookie-authenticated state-changing requests require an allowed `Origin`; configure production frontend URLs in `CLIENT_ORIGINS`.
+
+Browser clients must send requests with credentials enabled (`credentials: 'include'` or `withCredentials: true`), keep the access token in memory if using the Bearer header, and never store the refresh token in browser-accessible storage. Coordinate refresh requests so only one rotation runs at a time.
 
 ### Middleware
 
 | Middleware         | Description                                                   |
 | ------------------ | ------------------------------------------------------------- |
-| `authenticateUser` | Verifies JWT, checks blacklist, validates `jwtVersion` match  |
+| `authenticateUser` | Verifies access JWT, active refresh session, and `jwtVersion` |
 | `authenticateCafe` | Runs `authenticateUser` logic + verifies the user owns a cafe |
 
 ### Password Reset
 
 1. `POST /forget-password` with email → sends a reset OTP.
-2. `POST /reset-password` with email, OTP, and new password → updates the password and increments `jwtVersion` (invalidates all existing sessions).
+2. `POST /reset-password` with user ID, OTP, and new password → updates the password, increments `jwtVersion`, and revokes all refresh sessions.
 
 ---
 
