@@ -1,7 +1,7 @@
-const mongoose = require('mongoose');
-const cafeModel = require('../models/cafe.model');
+import mongoose from 'mongoose';
+import cafeModel from '../models/cafe.model.js';
 
-const authenticateCafe = async (req, res, next) => {
+export const authenticateCafe = async (req, res, next) => {
   try {
     // 1. Check authenticated user
     if (!req.user || !req.user._id) {
@@ -47,5 +47,3 @@ const authenticateCafe = async (req, res, next) => {
     });
   }
 };
-
-module.exports = authenticateCafe;
