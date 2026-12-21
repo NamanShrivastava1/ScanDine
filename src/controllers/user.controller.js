@@ -1,11 +1,11 @@
 import crypto from 'crypto';
 
-import mongoose from 'mongoose';
 import { validationResult } from 'express-validator';
+import mongoose from 'mongoose';
 
+import logger from '../loggers/winston.logger.js';
 import refreshSessionModel from '../models/refreshSession.model.js';
 import userModel from '../models/user.model.js';
-import cacheClient from '../services/cache.service.js';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
@@ -17,6 +17,7 @@ import {
   tokenHashesMatch,
   verifyRefreshToken,
 } from '../services/authToken.service.js';
+import cacheClient from '../services/cache.service.js';
 import { sendMail } from '../services/email.service.js';
 import AppError from '../utils/appError.js';
 import {
@@ -71,10 +72,27 @@ export const registerUser = async (req, res, next) => {
       throw new AppError('All fields are required', 400);
     }
 
-    const isUserExists = await userModel.findOne({
-      $or: [{ email }, { mobile }],
-    });
+    const isUserExists = await userModel
+      .findOne({
+        $or: [{ email }, { mobile }],
+      })
+      .select('+password');
     if (isUserExists) {
+      const isRegistrationRetry =
+        !isUserExists.isVerified &&
+        isUserExists.email === email &&
+        isUserExists.mobile === mobile &&
+        (await isUserExists.comparePassword(password));
+
+      if (isRegistrationRetry) {
+        return res.status(200).json({
+          success: true,
+          message:
+            'This account still needs email verification. Continue to verification or resend the OTP.',
+          userId: isUserExists._id,
+        });
+      }
+
       throw new AppError('User with this email or mobile already exists', 400);
     }
 
@@ -91,11 +109,40 @@ export const registerUser = async (req, res, next) => {
       password: hashedPassword,
     });
 
-    await cacheClient.set(`otp:verification:${user._id}`, hashedOtp, {
-      EX: OTP_TTL_SECONDS,
-    });
+    const otpKey = `otp:verification:${user._id}`;
+    try {
+      await cacheClient.set(otpKey, hashedOtp, {
+        EX: OTP_TTL_SECONDS,
+      });
+      await sendMail(email, 'Verify your ScanDine Account', otpVerificationTemplate(fullname, otp));
+    } catch (emailError) {
+      const cleanupResults = await Promise.allSettled([
+        cacheClient.del(otpKey),
+        userModel.deleteOne({ _id: user._id }),
+      ]);
+      const cleanupErrors = cleanupResults
+        .filter((result) => result.status === 'rejected')
+        .map((result) => result.reason);
+      const userCleanup = cleanupResults[1];
+      if (userCleanup.status === 'fulfilled' && userCleanup.value.deletedCount !== 1) {
+        cleanupErrors.push(new Error('The unverified user record could not be removed'));
+      }
 
-    await sendMail(email, 'Verify your ScanDine Account', otpVerificationTemplate(fullname, otp));
+      if (cleanupErrors.length) {
+        logger.error('[AUTH] Registration rollback failed after email delivery error', {
+          userId: user._id.toString(),
+          emailError: emailError.message,
+          cleanupErrors: cleanupErrors.map((error) => error.message),
+        });
+      } else {
+        logger.warn('[AUTH] Registration rolled back after email delivery error', {
+          userId: user._id.toString(),
+          reason: emailError.message,
+        });
+      }
+
+      throw new AppError('Unable to send verification email. Please try again later.', 503);
+    }
 
     const safeUser = sanitizeUser(user);
 
