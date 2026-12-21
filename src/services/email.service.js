@@ -1,4 +1,5 @@
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
+
 import { config } from '../config/config.js';
 import logger from '../loggers/winston.logger.js';
 

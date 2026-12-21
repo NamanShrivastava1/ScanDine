@@ -1,4 +1,5 @@
 import ImageKit from '@imagekit/nodejs';
+
 import { config } from '../config/config.js';
 
 const client = new ImageKit({

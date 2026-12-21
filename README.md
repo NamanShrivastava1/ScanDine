@@ -180,19 +180,19 @@ Base URL: `/api/v1`
 
 ### Users — `/api/v1/users`
 
-| Method | Endpoint             | Auth    | Description                            |
-| ------ | -------------------- | ------- | -------------------------------------- |
-| POST   | `/register`          | Public  | Register a new user                    |
-| POST   | `/login`             | Public  | Login and receive access/refresh cookies |
+| Method | Endpoint             | Auth    | Description                                 |
+| ------ | -------------------- | ------- | ------------------------------------------- |
+| POST   | `/register`          | Public  | Register a new user                         |
+| POST   | `/login`             | Public  | Login and receive access/refresh cookies    |
 | POST   | `/refresh`           | Public  | Rotate refresh token and issue access token |
-| POST   | `/verify-otp`        | Public  | Verify email OTP                       |
-| POST   | `/resend-otp`        | Public  | Resend verification OTP                |
-| POST   | `/forget-password`   | Public  | Request password reset OTP             |
-| POST   | `/reset-password`    | Private | Reset password with OTP                |
-| GET    | `/me`                | Private | Get current user                       |
-| GET    | `/dashboard/profile` | Private | Get profile for dashboard              |
-| POST   | `/logout`            | Private | Revoke the current session              |
-| DELETE | `/delete`            | Private | Delete account + all owned cafes/menus |
+| POST   | `/verify-otp`        | Public  | Verify email OTP                            |
+| POST   | `/resend-otp`        | Public  | Resend verification OTP                     |
+| POST   | `/forget-password`   | Public  | Request password reset OTP                  |
+| POST   | `/reset-password`    | Private | Reset password with OTP                     |
+| GET    | `/me`                | Private | Get current user                            |
+| GET    | `/dashboard/profile` | Private | Get profile for dashboard                   |
+| POST   | `/logout`            | Private | Revoke the current session                  |
+| DELETE | `/delete`            | Private | Delete account + all owned cafes/menus      |
 
 ---
 
@@ -226,20 +226,20 @@ Base URL: `/api/v1`
 
 ## Authentication
 
-The API uses short-lived access JWTs and rotating refresh JWTs. Both are stored in HTTP-only cookies; the access token is also returned in the login/refresh response for clients that use the `Authorization: Bearer` header. Refresh tokens are stored in MongoDB only as SHA-256 hashes.
+The API uses short-lived access JWTs and rotating refresh JWTs, both stored only in HTTP-only cookies. Refresh tokens are stored in MongoDB only as SHA-256 hashes.
 
 ### Flow
 
 1. **Register** → an OTP is sent to the user's email.
 2. **Verify OTP** → account is activated.
 3. **Login** → a signed access token (15 minutes) and refresh token (30 days) are set as `httpOnly` cookies.
-4. **Authenticated requests** → use the access cookie or `Authorization: Bearer <access-token>`. The server validates the signature, token type, user version, and active session.
+4. **Authenticated requests** → the browser sends the access cookie automatically. The server validates the signature, token type, user version, and active session.
 5. **Refresh** → send `POST /api/v1/users/refresh` with credentials enabled. The refresh cookie is rotated; the previous token is revoked and reuse revokes its session family. A trusted `Origin` is required.
 6. **Logout** → `POST /api/v1/users/logout` revokes the current session and clears both cookies.
 
 Cookies use `Secure` and `SameSite=None` in production (to support the deployed cross-origin frontend), and `SameSite=Lax` for local development. Cookie-authenticated state-changing requests require an allowed `Origin`; configure production frontend URLs in `CLIENT_ORIGINS`.
 
-Browser clients must send requests with credentials enabled (`credentials: 'include'` or `withCredentials: true`), keep the access token in memory if using the Bearer header, and never store the refresh token in browser-accessible storage. Coordinate refresh requests so only one rotation runs at a time.
+Browser clients must send requests with credentials enabled (`credentials: 'include'` or `withCredentials: true`). Do not store either token in browser-accessible storage. Coordinate refresh requests so only one rotation runs at a time.
 
 ### Middleware
 

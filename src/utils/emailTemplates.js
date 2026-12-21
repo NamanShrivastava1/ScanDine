@@ -152,9 +152,4 @@ const cafeCreatedTemplate = (userName, cafeName) => {
   `;
 };
 
-export {
-  otpVerificationTemplate,
-  resendOtpTemplate,
-  resetPasswordTemplate,
-  cafeCreatedTemplate,
-};
+export { otpVerificationTemplate, resendOtpTemplate, resetPasswordTemplate, cafeCreatedTemplate };

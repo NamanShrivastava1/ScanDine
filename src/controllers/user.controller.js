@@ -45,12 +45,7 @@ const createTokenPair = async (user, familyId = new mongoose.Types.ObjectId()) =
 
 const respondWithTokens = (res, tokenPair, message) => {
   setAuthCookies(res, tokenPair.accessToken, tokenPair.refreshToken);
-  res.status(200).json({
-    message,
-    accessToken: tokenPair.accessToken,
-    tokenType: 'Bearer',
-    expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-  });
+  res.status(200).json({ message, expiresIn: ACCESS_TOKEN_TTL_SECONDS });
 };
 
 export const sanitizeUser = (user) => {

@@ -89,7 +89,7 @@ app.use((req, res, next) => {
 });
 
 // Global Error Handler
-app.use((error, req, res, next) => {
+app.use((error, req, res) => {
   error.statusCode = error.statusCode || 500;
   error.status = error.status || 'error';
 
