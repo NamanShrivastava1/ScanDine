@@ -1,49 +1,66 @@
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+
+import blacklistTokenModel from '../models/blacklistToken.model.js';
 import cafeModel from '../models/cafe.model.js';
+import userModel from '../models/user.model.js';
+import AppError from '../utils/appError.js';
 
 export const authenticateCafe = async (req, res, next) => {
   try {
-    // 1. Check authenticated user
-    if (!req.user || !req.user._id) {
-      return res.status(401).json({
-        success: false,
-        message: 'User authentication required',
-      });
+    // 1. Extract authentication token
+    const token = req.cookies?.token || req.headers.authorization?.split(' ')[1];
+
+    if (!token) {
+      throw new AppError('Authentication token is missing', 401);
     }
 
-    // 2. Get requested cafe ID
+    // 2. Check whether the token has been blacklisted
+    const isBlacklisted = await blacklistTokenModel.findOne({ token });
+
+    if (isBlacklisted) {
+      throw new AppError('Session expired. Please log in again', 401);
+    }
+
+    // 3. Verify JWT signature and expiration
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    // 4. Find the authenticated user
+    const user = await userModel.findById(decoded._id);
+
+    if (!user) {
+      throw new AppError('Invalid or expired token', 401);
+    }
+
+    // 5. Validate session version
+    if (user.jwtVersion !== decoded.jwtVersion) {
+      throw new AppError('Session expired. Please log in again', 401);
+    }
+
+    // 6. Get cafe ID from route parameters
     const { cafeId } = req.params;
 
     if (!cafeId || !mongoose.Types.ObjectId.isValid(cafeId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid cafe ID',
-      });
+      throw new AppError('Invalid cafe ID', 400);
     }
 
-    // 3. Verify cafe belongs to authenticated user
+    // 7. Verify that the cafe belongs to the authenticated user
     const cafe = await cafeModel.findOne({
       _id: cafeId,
-      user: req.user._id,
+      user: user._id,
     });
 
     if (!cafe) {
-      return res.status(403).json({
-        success: false,
-        message: 'You are not authorized to access this cafe',
-      });
+      throw new AppError('Cafe not found or you are not authorized to access it', 404);
     }
 
-    // 4. Attach authorized cafe to request
+    // 8. Attach authenticated user and authorized cafe
+    req.user = user;
     req.cafe = cafe;
 
+    // 9. Continue to the controller
     next();
   } catch (error) {
-    console.error('Cafe authentication error:', error);
-
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-    });
+    next(error);
   }
 };
