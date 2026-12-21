@@ -9,7 +9,7 @@ requiredVars.forEach((key) => {
   }
 });
 
-const accessTokenSecret = process.env.ACCESS_TOKEN_SECRET;
+const accessTokenSecret = process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET;
 const refreshTokenSecret = process.env.REFRESH_TOKEN_SECRET;
 
 if (!accessTokenSecret) {

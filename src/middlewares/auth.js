@@ -4,22 +4,16 @@ import AppError from '../utils/appError.js';
 import { isTrustedOrigin, verifyAccessToken } from '../services/authToken.service.js';
 
 const extractAccessToken = (req) => {
-  const cookieToken = req.cookies?.token;
-  if (cookieToken) return { token: cookieToken, fromCookie: true };
-
-  const authorization = req.get('authorization');
-  const match = authorization?.match(/^Bearer\s+(\S+)$/i);
-  return match ? { token: match[1], fromCookie: false } : {};
+  return req.cookies?.token;
 };
 
 export const getAuthenticatedUser = async (req) => {
-  const { token, fromCookie } = extractAccessToken(req);
+  const token = extractAccessToken(req);
   if (!token) {
     throw new AppError('Authentication token is missing', 401);
   }
 
   if (
-    fromCookie &&
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
     !isTrustedOrigin(req.get('origin'))
   ) {
@@ -43,7 +37,6 @@ export const getAuthenticatedUser = async (req) => {
   }
 
   req.auth = decoded;
-  req.accessToken = token;
   return user;
 };
 

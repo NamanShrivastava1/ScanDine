@@ -15,7 +15,7 @@ router.post('/register', validateRegistration, userController.registerUser);
 
 /**
  * @route       POST /api/v1/users/login
- * @description Authenticate user & get token
+ * @description Authenticate user and set authentication cookies
  * @access      Public
  */
 router.post('/login', validateLogin, userController.loginUser);
